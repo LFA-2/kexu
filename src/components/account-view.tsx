@@ -89,7 +89,7 @@ export function AccountView({ onBack }: { onBack: () => void }) {
         </form>
       </Section>
 
-      <Section title="通知" hint="每台裝置要各自開啟。連結的人指派任務給你的時候會跳通知。">
+      <Section title="通知" hint="每台裝置要各自開啟。連結的人指派任務、設定今天的 1A2B，或解出你出的題時會跳通知。">
         <NotificationToggle />
       </Section>
 

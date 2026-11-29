@@ -34,16 +34,17 @@
 
 ## 通知
 
-被指派任務時，手機會收到一則推播。
+被指派任務、對方設定今天的 1A2B 數字，或對方解出你出的題時，手機會收到一則推播。
 
 - 只有 iOS 16.4 以上、而且**從主畫面打開**的 App 收得到；Safari 分頁裡沒有這個功能
 - 每台裝置要各自在「帳號與連結 → 通知」按一次「開啟通知」，訂閱存在 `public.push_subscriptions`
-- 送出的人是 Edge Function `supabase/functions/notify-task`，由指派者的瀏覽器在任務建好後呼叫；它用 service role 查收件人的訂閱，並刪掉已失效的（回應 404／410）
+- 送出的人是 Edge Function：任務是 `supabase/functions/notify-task`（指派者的瀏覽器在任務建好後呼叫），1A2B 是 `supabase/functions/notify-ab`（設定數字或猜中後呼叫）。兩者都用 service role 查收件人的訂閱，並刪掉已失效的（回應 404／410）
 - 需要一組 VAPID 金鑰：公鑰放前端 `NEXT_PUBLIC_VAPID_PUBLIC_KEY`（本機 `.env.local`，GitHub Actions 讀 repo variable `VAPID_PUBLIC_KEY`），私鑰放 Supabase secrets
 
 ```bash
 npx supabase secrets set VAPID_PUBLIC_KEY=... VAPID_PRIVATE_KEY=... VAPID_SUBJECT=mailto:你的信箱
 npx supabase functions deploy notify-task
+npx supabase functions deploy notify-ab
 ```
 
 開發模式不註冊 service worker，所以通知只能在建置後的站台上測。

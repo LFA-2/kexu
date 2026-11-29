@@ -1,10 +1,9 @@
 /**
- * Review analysis for 1A2B (4 digits, repeats allowed, scored like private.score_ab).
+ * Expected remaining for 1A2B (4 digits, repeats allowed, scored like private.score_ab).
  *
- * For each turn: which secrets were still possible, how much the guess played was
- * expected to narrow them down, and the guess that would have narrowed them down most.
- * Guesses are judged by what they could be expected to rule out, not by the answer
- * they happened to get.
+ * For each turn: how many secrets were still possible, and how many the guess played
+ * was expected to leave. A guess is judged by what it could be expected to rule out,
+ * not by the answer it happened to get.
  *
  * Expected remaining for a guess g over candidates S (|S| = N):
  *   E(g) = Σ n_k² / N  over the answer groups k, where n_k secrets give answer k.
@@ -84,101 +83,27 @@ function expectedRemaining(guess: number, candidates: number[]): number {
   return sum / candidates.length;
 }
 
-/**
- * Digits that appear in no earlier guess are interchangeable: swapping them maps the
- * candidate set onto itself, so guesses that differ only by such a swap are equally
- * good. Only one guess per class is tried: the one using the smallest unused digits,
- * in order of first appearance.
- */
-function representativeGuesses(history: Turn[]): number[] {
-  const used = new Set(history.flatMap((t) => t.guess.split("").map(Number)));
-  const fresh = Array.from({ length: 10 }, (_, d) => d).filter((d) => !used.has(d));
-  const out: number[] = [];
-  for (let n = 0; n < N_ALL; n++) {
-    let next = 0;
-    const seen = new Map<number, number>();
-    let ok = true;
-    for (let i = 0; i < 4 && ok; i++) {
-      const d = DIGITS[n * 4 + i];
-      if (used.has(d)) continue;
-      if (!seen.has(d)) {
-        if (d !== fresh[next]) ok = false;
-        seen.set(d, next++);
-      }
-    }
-    if (ok) out.push(n);
-  }
-  return out;
-}
-
 export type TurnReview = {
   /** Secrets still possible before this guess. */
   before: number;
   /** Expected secrets left after the guess that was played. */
   played: number;
-  /** A guess with the lowest expected remaining (one of possibly several equal ones). */
-  best: string;
-  bestExpected: number;
-  /** The played guess was as good as the best one. */
-  optimal: boolean;
 };
 
 const cache = new Map<string, TurnReview | null>();
 
-export const turnKey = (history: Turn[], guess: string) =>
+const turnKey = (history: Turn[], guess: string) =>
   `${history.map((t) => `${t.guess}${t.a}${t.b}`).join(",")}|${guess}`;
 
-/**
- * The review of one turn as a generator that yields every so often, so a caller can
- * spread the work over several tasks and keep the page responsive.
- */
-export function* reviewTurnSteps(history: Turn[], guess: string): Generator<void, TurnReview | null> {
+/** Expected remaining after playing `guess` given `history`. Null if the history is inconsistent. */
+export function reviewTurn(history: Turn[], guess: string): TurnReview | null {
   const key = turnKey(history, guess);
   if (cache.has(key)) return cache.get(key)!;
   const candidates = candidatesAfter(history);
-  yield;
-  let result: TurnReview | null = null;
-  if (candidates.length > 0) {
-    const possible = new Set(candidates);
-    let best = -1;
-    let bestExpected = Infinity;
-    let work = 0;
-    for (const g of representativeGuesses(history)) {
-      const e = expectedRemaining(g, candidates);
-      // Ties: a guess that could be the secret, then the smaller number.
-      if (e < bestExpected - 1e-9 || (Math.abs(e - bestExpected) <= 1e-9 && possible.has(g) && !possible.has(best))) {
-        best = g;
-        bestExpected = e;
-      }
-      work += candidates.length;
-      if (work >= 40000) {
-        work = 0;
-        yield;
-      }
-    }
-    const played = expectedRemaining(Number(guess), candidates);
-    result = {
-      before: candidates.length,
-      played,
-      best: String(best).padStart(4, "0"),
-      bestExpected,
-      optimal: played <= bestExpected + 1e-9,
-    };
-  }
+  const result =
+    candidates.length === 0
+      ? null
+      : { before: candidates.length, played: expectedRemaining(Number(guess), candidates) };
   cache.set(key, result);
   return result;
-}
-
-/** Review of playing `guess` after `history`, all at once. Null if the history is inconsistent. */
-export function reviewTurn(history: Turn[], guess: string): TurnReview | null {
-  const steps = reviewTurnSteps(history, guess);
-  for (;;) {
-    const r = steps.next();
-    if (r.done) return r.value;
-  }
-}
-
-/** Reviews for every guess in order, each judged on what was known before it. */
-export function reviewGame(turns: Turn[]): (TurnReview | null)[] {
-  return turns.map((t, i) => reviewTurn(turns.slice(0, i), t.guess));
 }

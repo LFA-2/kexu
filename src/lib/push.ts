@@ -92,7 +92,7 @@ export async function enablePush(): Promise<string | null> {
     );
   if (error) {
     await sub.unsubscribe().catch(() => {});
-    return "儲存失敗，請確認網路後再試。";
+    return `儲存失敗：${error.message}`;
   }
   return null;
 }
@@ -107,4 +107,14 @@ export async function disablePush() {
 /** Fire-and-forget: the task is already saved, so a failed push must not surface. */
 export function notifyAssignee(taskId: number) {
   void supabase.functions.invoke("notify-task", { body: { task_id: taskId } });
+}
+
+/** Linked people: today's 1A2B number is set. A failed push must not surface. */
+export function notifyAbSecret() {
+  void supabase.functions.invoke("notify-ab", { body: { kind: "secret" } }).catch(() => {});
+}
+
+/** The owner of the number just solved. A failed push must not surface. */
+export function notifyAbSolved(target: string) {
+  void supabase.functions.invoke("notify-ab", { body: { kind: "solved", target } }).catch(() => {});
 }

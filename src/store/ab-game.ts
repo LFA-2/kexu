@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { notifyAbSecret, notifyAbSolved } from "@/lib/push";
 import { supabase } from "@/lib/supabase";
 
 const POLL_MS = 15000;
@@ -96,8 +97,10 @@ export function useAbGame() {
     async (value: string) => {
       const { data, error } = await supabase.rpc("set_daily_secret", { new_secret: value });
       if (error) throw error;
+      const result = data as SetSecretResult;
+      if (result.ok) notifyAbSecret();
       await refresh();
-      return data as SetSecretResult;
+      return result;
     },
     [refresh],
   );
@@ -106,8 +109,10 @@ export function useAbGame() {
     async (target: string, value: string) => {
       const { data, error } = await supabase.rpc("make_guess", { target, attempt: value });
       if (error) throw error;
+      const result = data as GuessResult;
+      if (result.ok && result.solved) notifyAbSolved(target);
       await refresh();
-      return data as GuessResult;
+      return result;
     },
     [refresh],
   );
