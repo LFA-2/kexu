@@ -6,16 +6,7 @@ import { Share, X } from "lucide-react";
 
 const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 const INSTALL_HINT_KEY = "kexu-install-hint-dismissed";
-
-/** Right after launch a reload is barely noticeable; later it could interrupt typing. */
-const SILENT_RELOAD_MS = 10000;
-
-/** Whether this page's own scripts are in the offline cache, i.e. it runs the cached build. */
-async function runningCachedBuild() {
-  const script = [...document.scripts].find((s) => s.src.includes("/_next/static/"));
-  if (!script) return true;
-  return !!(await caches.match(script.src, { ignoreSearch: true }));
-}
+const RELOAD_KEY = "kexu-sw-reload-at";
 
 export function UpdateBanner() {
   const [outdated, setOutdated] = useState(false);
@@ -26,33 +17,42 @@ export function UpdateBanner() {
     let registration: ServiceWorkerRegistration | undefined;
     let reloading = false;
 
+    const reloadOnce = () => {
+      if (reloading) return;
+      // A second controller change in the same visit means the reload did not land.
+      const last = Number(sessionStorage.getItem(RELOAD_KEY) || 0);
+      if (Date.now() - last < 15000) {
+        setOutdated(true);
+        return;
+      }
+      reloading = true;
+      sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+      window.location.reload();
+    };
+
     navigator.serviceWorker
-      .register(`${BASE_PATH}/sw.js`, { scope: `${BASE_PATH}/` })
+      .register(`${BASE_PATH}/sw.js`, { scope: `${BASE_PATH}/`, updateViaCache: "none" })
       .then((reg) => {
         registration = reg;
         // A worker from an older release may still be waiting for the old "update" button.
         reg.waiting?.postMessage("SKIP_WAITING");
+        reg.update().catch(() => {});
       })
       .catch(() => {});
 
-    const onControllerChange = async () => {
-      if (reloading || (await runningCachedBuild())) return;
-      if (performance.now() < SILENT_RELOAD_MS) {
-        reloading = true;
-        window.location.reload();
-      } else setOutdated(true);
-    };
-    navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
+    navigator.serviceWorker.addEventListener("controllerchange", reloadOnce);
 
-    // Home-screen apps are resumed rather than reloaded, so poll on resume.
+    // Home-screen apps are resumed rather than reloaded, so poll on resume and while open.
     const onVisible = () => {
       if (document.visibilityState === "visible") registration?.update().catch(() => {});
     };
     document.addEventListener("visibilitychange", onVisible);
+    const timer = setInterval(() => registration?.update().catch(() => {}), 60_000);
 
     return () => {
-      navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
+      navigator.serviceWorker.removeEventListener("controllerchange", reloadOnce);
       document.removeEventListener("visibilitychange", onVisible);
+      clearInterval(timer);
     };
   }, []);
 

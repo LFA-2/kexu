@@ -67,7 +67,16 @@ self.addEventListener("activate", (event) => {
           keys.filter((k) => k.startsWith("kexu-") && k !== CACHE).map((k) => caches.delete(k)),
         ),
       )
-      .then(() => self.clients.claim()),
+      .then(() => self.clients.claim())
+      // The open page only offers "立即更新" after it has been up for a while, so a
+      // resumed app can keep running the previous build. Load that page again here;
+      // this worker is already in control, so the load comes from the new cache.
+      .then(() => self.clients.matchAll({ type: "window", includeUncontrolled: true }))
+      .then((windows) =>
+        Promise.all(
+          windows.map((client) => (client.navigate ? client.navigate(client.url).catch(() => {}) : null)),
+        ),
+      ),
   );
 });
 
