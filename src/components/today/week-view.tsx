@@ -66,7 +66,7 @@ export function WeekView({
     () =>
       days.map((d) => {
         const plan = planFor(d);
-        const items = sortItems(plan?.items ?? []);
+        const items = sortItems([...(plan?.items ?? []), ...(plan?.finished ?? [])]);
         const src = d === todayKey ? sources(d) : null;
         const frac = (i: PlanItem) => (d > todayKey ? 0 : src ? itemFraction(i, src) : i.progress / 100);
         const minutes = items.reduce((a, i) => a + i.minutes, 0);

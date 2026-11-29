@@ -352,11 +352,17 @@ function buildDay(input: PlannerInput): { plan: DayPlan; shortfalls: Shortfall[]
   const wd = isoWeekday(parseISO(date));
   const isToday = date === toDateKey(new Date());
   const dismissed = new Set(existing?.dismissed ?? []);
+  // Finished items live beside the schedule after 重新排, so they count as prior items
+  // without taking up today's time again.
+  const previous = [...(existing?.items ?? []), ...(existing?.finished ?? [])];
+  const doneAlready = (i: PlanItem) => itemFinished(i, date, school, life, fitness);
   // 重新排 keeps only what the user decided: fixed times and things they added by hand.
   // Everything else is planned again, so passed times and stale order don't stick.
-  const kept = (existing?.items ?? [])
-    .filter(keptOnReplan)
-    .map((i) => (i.pinned || sourceDone(i, school, life) ? i : { ...i, start: "" }));
+  // Anything already at 100% is parked, not kept on the schedule.
+  const kept = previous
+    .filter((i) => keptOnReplan(i) && !doneAlready(i))
+    .map((i) => (i.pinned ? i : { ...i, start: "" }));
+  const doneIds = new Set(previous.filter(doneAlready).map((i) => i.id));
   const keptRefs = new Set(kept.flatMap((i) => (i.refId ? [`${i.kind}:${i.refId}`] : [])));
   const skip = (kind: PlanItemKind, ref: string) =>
     dismissed.has(`${kind}:${ref}`) || keptRefs.has(`${kind}:${ref}`);
@@ -364,8 +370,9 @@ function buildDay(input: PlannerInput): { plan: DayPlan; shortfalls: Shortfall[]
   const fixed: PlanItem[] = [];
   // A time that comes from the source (待辦、家事的時間) stays put when the list is reordered.
   const add = (kind: PlanItemKind, refId: string, title: string, detail: string, minutes: number, start = "", pin = !!start) => {
-    if (skip(kind, refId)) return;
-    fixed.push({ id: autoId(kind, refId), kind, refId, title, detail, minutes, start, progress: 0, ...(pin ? { pinned: true } : {}) });
+    const id = autoId(kind, refId);
+    if (skip(kind, refId) || doneIds.has(id)) return;
+    fixed.push({ id, kind, refId, title, detail, minutes, start, progress: 0, ...(pin ? { pinned: true } : {}) });
   };
 
   const courseName = new Map(school.courses.map((c) => [c.id, c.name]));
@@ -517,33 +524,56 @@ function buildDay(input: PlannerInput): { plan: DayPlan; shortfalls: Shortfall[]
     return m ? workItems(w, m) : [];
   });
 
-  // Regenerating keeps what was already done today.
-  const before = new Map(
-    (existing?.items ?? []).filter((i) => !keptOnReplan(i) && i.refId).map((i) => [i.id, i]),
-  );
+  // A finished slice stays as a record. A new slice of the same task starts over,
+  // so completing today's portion does not mark the next portion done.
+  const before = new Map(previous.filter((i) => !keptOnReplan(i) && i.refId).map((i) => [i.id, i]));
   for (const item of [...fixed, ...schoolItems]) {
     const old = before.get(item.id);
-    if (!old) continue;
+    if (!old || doneAlready(old)) continue;
     item.progress = old.progress;
     if (item.base !== undefined && old.base !== undefined && old.base < item.base) {
       item.share = Math.round((item.base + (item.share ?? 0) - old.base) * 10) / 10;
       item.base = old.base;
     }
   }
-  // Things finished earlier today still count toward today.
-  const present = new Set([...fixed, ...schoolItems].map((i) => i.id));
-  for (const [id, old] of before) {
-    if (present.has(id)) continue;
-    if (sourceDone(old, school, life)) schoolItems.push({ ...old, progress: 100 });
-  }
 
   const isReview = (i: PlanItem) => i.kind === "review";
-  const items = [...kept, ...fixed.filter((i) => !isReview(i)), ...schoolItems, ...fixed.filter(isReview)];
-  assignTimes(items, busy, dayStart, dayEnd, workChain(school));
+  const pool = [...kept, ...fixed.filter((i) => !isReview(i)), ...schoolItems, ...fixed.filter(isReview)];
+  const active: PlanItem[] = [];
+  const finished: PlanItem[] = [];
+  const taken = new Set<string>();
+  const park = (item: PlanItem) => {
+    let id = item.id;
+    if (taken.has(id)) {
+      let n = 2;
+      while (taken.has(`${item.id}#done${n}`)) n++;
+      id = `${item.id}#done${n}`;
+    }
+    taken.add(id);
+    finished.push({ ...item, id, progress: 100, pinned: undefined });
+  };
+  for (const item of pool) {
+    if (doneAlready(item)) park(item);
+    else {
+      active.push(item);
+      taken.add(item.id);
+    }
+  }
+  // Keep earlier finished records first, so a new slice that reuses an id does not overwrite them.
+  for (const old of [...(existing?.finished ?? []), ...(existing?.items ?? [])]) {
+    if (!doneAlready(old)) continue;
+    if (!taken.has(old.id)) {
+      park(old);
+      continue;
+    }
+    if (active.some((a) => a.id === old.id)) park(old);
+  }
+  assignTimes(active, busy, dayStart, dayEnd, workChain(school));
   return {
     plan: {
       generatedAt: new Date().toISOString(),
-      items: sortItems(items),
+      items: sortItems(active),
+      ...(finished.length ? { finished: sortItems(finished) } : {}),
       dismissed: existing?.dismissed,
     },
     shortfalls: strict.shortfalls,
@@ -608,6 +638,20 @@ export const isHandAdded = (i: PlanItem) => !i.id.startsWith("a:");
 
 /** What 重新排 leaves alone. */
 const keptOnReplan = (i: PlanItem) => !!i.pinned || isHandAdded(i);
+
+/** Whether this item is done for the day: its own 100%, or the thing behind it. */
+function itemFinished(
+  i: PlanItem,
+  date: string,
+  school: SchoolState,
+  life: LifeState,
+  fitness: FitnessState | null,
+): boolean {
+  if (sourceDone(i, school, life)) return true;
+  if (i.kind === "habit" && i.refId && (life.habitLog?.[date] ?? []).includes(i.refId)) return true;
+  if (i.kind === "workout" && fitness?.sessions.some((s) => s.date === date)) return true;
+  return false;
+}
 
 /** Whether the thing behind an item is finished (falls back to the item's own progress). */
 function sourceDone(i: PlanItem, school: SchoolState, life: LifeState): boolean {
@@ -741,7 +785,7 @@ export function planAhead(
           });
     out[d] = plan;
     school = assumeDone(school, plan);
-    for (const i of plan.items) if (i.kind === "action" && i.refId) usedActions.add(i.refId);
+    for (const i of [...plan.items, ...(plan.finished ?? [])]) if (i.kind === "action" && i.refId) usedActions.add(i.refId);
   }
   return out;
 }
@@ -749,7 +793,7 @@ export function planAhead(
 /** School state as if every homework/unit item in the plan reached its target. */
 function assumeDone(school: SchoolState, plan: DayPlan): SchoolState {
   const target = new Map<string, number>();
-  for (const i of plan.items) {
+  for (const i of [...plan.items, ...(plan.finished ?? [])]) {
     if ((i.kind === "homework" || i.kind === "unit") && i.refId) {
       const t = Math.min(100, (i.base ?? 0) + (i.share ?? 0));
       target.set(i.refId, Math.max(t, target.get(i.refId) ?? 0));

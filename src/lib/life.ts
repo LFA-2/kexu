@@ -138,6 +138,8 @@ export type PlanItem = {
 export type DayPlan = {
   generatedAt: string;
   items: PlanItem[];
+  /** Items at 100% that 重新排 lifted off the schedule. They still count for the day. */
+  finished?: PlanItem[];
   /** refIds the user removed, so regenerating does not bring them back */
   dismissed?: string[];
 };

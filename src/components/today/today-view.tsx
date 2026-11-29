@@ -59,6 +59,7 @@ import { usePeopleData } from "@/store/people-data";
 import { useSchool } from "@/store/school-store";
 import {
   CalendarHeart,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -207,6 +208,8 @@ export function TodayView({ me, isMine, color }: { me: string; isMine: boolean; 
   const isFuture = date > todayKey;
   const plan = planFor(date);
   const items = sortItems(plan?.items ?? []);
+  const finished = sortItems(plan?.finished ?? []);
+  const counted = [...items, ...finished];
   const frac = useCallback((i: PlanItem) => itemFraction(i, src), [src]);
 
   const build = useCallback(
@@ -259,32 +262,36 @@ export function TodayView({ me, isMine, color }: { me: string; isMine: boolean; 
   // Keep the stored snapshot in line with the sources, so past days chart correctly.
   useEffect(() => {
     if (readOnly || !loaded || !plan || !life.plans?.[date] || date > todayKey) return;
-    const stale = plan.items.some((i) => Math.abs(Math.round(frac(i) * 100) - i.progress) > 0);
+    const listed = [...plan.items, ...(plan.finished ?? [])];
+    const stale = listed.some((i) => Math.abs(Math.round(frac(i) * 100) - i.progress) > 0);
     if (!stale) return;
+    const synced = (list: PlanItem[]) => list.map((i) => ({ ...i, progress: Math.round(itemFraction(i, src) * 100) }));
     life.updatePlan(date, (prev) =>
       prev
         ? {
             ...prev,
-            items: prev.items.map((i) => ({ ...i, progress: Math.round(itemFraction(i, src) * 100) })),
+            items: synced(prev.items),
+            ...(prev.finished ? { finished: synced(prev.finished) } : {}),
           }
         : prev,
     );
   }, [readOnly, loaded, plan, date, todayKey, frac, life, src]);
 
-  const completion = planCompletion(items, frac);
-  const totalMin = items.reduce((a, i) => a + i.minutes, 0);
-  const doneMin = items.reduce((a, i) => a + i.minutes * frac(i), 0);
-  const doneCount = items.filter((i) => frac(i) >= 1).length;
+  const completion = planCompletion(counted, frac);
+  const totalMin = counted.reduce((a, i) => a + i.minutes, 0);
+  const doneMin = counted.reduce((a, i) => a + i.minutes * frac(i), 0);
+  const doneCount = counted.filter((i) => frac(i) >= 1).length;
 
   const week = (() => {
     const start = startOfWeek(parseISO(date), { weekStartsOn: 1 });
     return Array.from({ length: 7 }, (_, k) => {
       const d = toDateKey(addDays(start, k));
       const p = planFor(d);
+      const list = [...(p?.items ?? []), ...(p?.finished ?? [])];
       const f = d === date || d === todayKey ? (i: PlanItem) => itemFraction(i, sources(d)) : (i: PlanItem) => i.progress / 100;
-      const pct = p && d <= todayKey ? planCompletion(p.items, f) : null;
-      const minutes = p?.items.reduce((a, i) => a + i.minutes, 0) ?? 0;
-      const done = p?.items.reduce((a, i) => a + i.minutes * f(i), 0) ?? 0;
+      const pct = p && d <= todayKey ? planCompletion(list, f) : null;
+      const minutes = list.reduce((a, i) => a + i.minutes, 0);
+      const done = list.reduce((a, i) => a + i.minutes * f(i), 0);
       return { key: d, label: format(parseISO(d), "EEEEE", { locale: zhTW }), pct, minutes, done, current: d === date };
     });
   })();
@@ -298,7 +305,7 @@ export function TodayView({ me, isMine, color }: { me: string; isMine: boolean; 
 
   const byCategory = (() => {
     const sum: Record<string, number> = {};
-    for (const i of items) {
+    for (const i of counted) {
       const c = CATEGORY_OF[i.kind];
       sum[c] = (sum[c] ?? 0) + i.minutes;
     }
@@ -396,9 +403,23 @@ export function TodayView({ me, isMine, color }: { me: string; isMine: boolean; 
             Math.max(0, Math.min(1, item.share ? (p - (item.base ?? 0)) / item.share : done ? 1 : 0)) * 100,
           )
         : p;
-    life.updatePlan(date, (prev) =>
-      prev ? { ...prev, items: prev.items.map((i) => (i.id === item.id ? { ...i, progress: todayPct } : i)) } : prev,
-    );
+    life.updatePlan(date, (prev) => {
+      if (!prev) return prev;
+      const next = { ...item, progress: todayPct };
+      const fromFinished = (prev.finished ?? []).some((i) => i.id === item.id);
+      // Dropping back under 100% returns it to the schedule. Reaching 100% stays put until 重新排.
+      if (fromFinished && todayPct < 100) {
+        return {
+          ...prev,
+          finished: prev.finished!.filter((i) => i.id !== item.id),
+          items: [...prev.items.filter((i) => i.id !== item.id), next],
+        };
+      }
+      if (fromFinished) {
+        return { ...prev, finished: prev.finished!.map((i) => (i.id === item.id ? next : i)) };
+      }
+      return { ...prev, items: prev.items.map((i) => (i.id === item.id ? next : i)) };
+    });
   }
 
   /** Run a change to some days' plans and offer to put them back as they were. */
@@ -423,6 +444,7 @@ export function TodayView({ me, isMine, color }: { me: string; isMine: boolean; 
       return {
         ...prev,
         items: prev.items.filter((i) => i.id !== item.id),
+        ...(prev.finished ? { finished: prev.finished.filter((i) => i.id !== item.id) } : {}),
         dismissed: item.refId
           ? [...new Set([...(prev.dismissed ?? []), `${item.kind}:${item.refId}`])]
           : prev.dismissed,
@@ -437,6 +459,9 @@ export function TodayView({ me, isMine, color }: { me: string; isMine: boolean; 
   function saveItem(item: PlanItem) {
     life.updatePlan(date, (prev) => {
       const base = prev ?? { generatedAt: new Date().toISOString(), items: [] };
+      if (base.finished?.some((i) => i.id === item.id)) {
+        return { ...base, finished: base.finished.map((i) => (i.id === item.id ? item : i)) };
+      }
       const exists = base.items.some((i) => i.id === item.id);
       return {
         ...base,
@@ -522,6 +547,10 @@ export function TodayView({ me, isMine, color }: { me: string; isMine: boolean; 
   }
 
   function saveFromPanel(before: PlanItem, next: PlanItem) {
+    if (finished.some((i) => i.id === before.id)) {
+      saveItem(next);
+      return;
+    }
     const timing =
       next.start !== before.start ||
       next.minutes !== before.minutes ||
@@ -595,7 +624,7 @@ export function TodayView({ me, isMine, color }: { me: string; isMine: boolean; 
 
   const dateLabel = format(parseISO(date), "M 月 d 日 EEEE", { locale: zhTW });
   const isPast = date < todayKey;
-  const editing = editingId ? items.find((i) => i.id === editingId) ?? null : null;
+  const editing = editingId ? (items.find((i) => i.id === editingId) ?? finished.find((i) => i.id === editingId) ?? null) : null;
 
   const modeToggle = (
     <div className="flex rounded-xl border border-border/80 bg-card p-0.5 shadow-sm">
@@ -641,7 +670,7 @@ export function TodayView({ me, isMine, color }: { me: string; isMine: boolean; 
     <div className="space-y-5">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="flex items-center gap-3">
-          {plan && items.length > 0 && (
+          {plan && counted.length > 0 && (
             <ProgressRing pct={completion ?? 0} size={56} stroke={6} compact label={undefined} />
           )}
           <div className="min-w-0">
@@ -649,8 +678,8 @@ export function TodayView({ me, isMine, color }: { me: string; isMine: boolean; 
               {date === todayKey ? "今日" : date === tomorrowKey ? "明天" : dateLabel}
             </h2>
             <p className="text-sm text-muted-foreground">
-              {plan && items.length > 0
-                ? `${doneCount}/${items.length} 項完成・${formatMinutes(Math.round(doneMin))} / ${formatMinutes(totalMin)}`
+              {plan && counted.length > 0
+                ? `${doneCount}/${counted.length} 項完成・${formatMinutes(Math.round(doneMin))} / ${formatMinutes(totalMin)}`
                 : date === todayKey
                   ? "依截止日、預估時間和課表空檔自動排好"
                   : isPast
@@ -792,6 +821,30 @@ export function TodayView({ me, isMine, color }: { me: string; isMine: boolean; 
           </div>
         )}
       </section>
+
+      {finished.length > 0 && (
+        <section className="space-y-2">
+          <h3 className="font-display text-lg text-ink">{date === todayKey ? "今日已完成" : "已完成"}</h3>
+          <ul className="space-y-1.5">
+            {finished.map((i) => (
+              <li key={i.id}>
+                <button
+                  type="button"
+                  onClick={() => setEditingId(i.id)}
+                  className="flex w-full items-center gap-2 rounded-xl border border-border/50 bg-card px-3 py-2 text-left"
+                >
+                  <Check className="size-3.5 shrink-0 text-primary" />
+                  <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground line-through">{i.title}</span>
+                  <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                    {i.start ? `${i.start}・` : ""}
+                    {formatMinutes(i.minutes)}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className="rounded-2xl border border-border/70 bg-card">
         <button
