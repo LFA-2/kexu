@@ -724,6 +724,14 @@
   }
 }
 
+/* Menu and muscle colors are picked for light cards; on the black theme they need more light. */
+.tone {
+  background-color: var(--tone);
+}
+[data-theme="black"] .tone {
+  background-color: color-mix(in oklab, var(--tone) 62%, white);
+}
+
 /* Per-item progress slider on the 今日 page */
 .progress-range {
   -webkit-appearance: none;

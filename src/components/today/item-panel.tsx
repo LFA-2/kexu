@@ -17,7 +17,7 @@ import { Label } from "@/components/ui/label";
 import { toMinutes, type PlanItem } from "@/lib/life";
 import { hhmm } from "@/lib/reflow";
 import { formatMinutes } from "@/lib/types";
-import { CalendarArrowUp, Lock, Pin, Trash2 } from "lucide-react";
+import { CalendarArrowUp, Lock, Pin, Play, Trash2 } from "lucide-react";
 
 /**
  * Everything about one item in one place: today's progress, when, how long,
@@ -37,6 +37,7 @@ export function ItemPanel({
   onSave,
   onRemove,
   onMoveTomorrow,
+  onStartWorkout,
   onClose,
 }: {
   item: PlanItem;
@@ -55,6 +56,7 @@ export function ItemPanel({
   onSave: (item: PlanItem, follow: boolean) => void;
   onRemove: () => void;
   onMoveTomorrow?: () => void;
+  onStartWorkout?: () => void;
   onClose: () => void;
 }) {
   const [title, setTitle] = useState(item.title);
@@ -107,6 +109,13 @@ export function ItemPanel({
           {item.detail && <DialogDescription>{item.detail}</DialogDescription>}
         </DialogHeader>
 
+        {onStartWorkout && (
+          <Button size="lg" className="h-12 w-full gap-2 text-base" onClick={onStartWorkout}>
+            <Play className="size-5 fill-current" />
+            開始訓練
+          </Button>
+        )}
+
         <section className="grid gap-1.5">
           <div className="flex items-center justify-between">
             <Label>{isWork ? "整體進度" : future ? "這天進度" : "今天進度"}</Label>
@@ -141,7 +150,7 @@ export function ItemPanel({
             ) : isWork ? (
               `${future ? "這天" : "今天"}目標 ${target}%${target === 100 ? "（做完）" : ""}，拉到 100% 就算完成`
             ) : item.kind === "workout" ? (
-              workoutLogged ? "已在「運動」記錄今天的訓練 ✓" : "到「運動」完成訓練會自動打勾"
+              workoutLogged ? "已在「運動」記錄今天的訓練 ✓" : "記錄完訓練會自動打勾"
             ) : (
               "拉到 100% 就算完成"
             )}

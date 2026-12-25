@@ -5,6 +5,7 @@ import { addDays, format, parseISO, startOfWeek } from "date-fns";
 import { CATEGORY_COLOR, DayRail, type RailPin } from "@/components/today/day-rail";
 import { DayStrip } from "@/components/today/day-strip";
 import { ItemPanel } from "@/components/today/item-panel";
+import { useWorkout } from "@/components/fitness/workout/provider";
 import { WeekView } from "@/components/today/week-view";
 import { zhTW } from "date-fns/locale";
 import { BarChart, ProgressRing, SegmentBar } from "@/components/charts";
@@ -79,6 +80,7 @@ export function TodayView({ me, isMine, color }: { me: string; isMine: boolean; 
   const school = useSchool();
   const life = useLife();
   const fitness = useFitness();
+  const workout = useWorkout();
   const readOnly = !isMine;
   const loaded = school.loaded && life.loaded && fitness.loaded;
 
@@ -939,6 +941,18 @@ export function TodayView({ me, isMine, color }: { me: string; isMine: boolean; 
               ? () => {
                   moveToTomorrow(editing);
                   setEditingId(null);
+                }
+              : undefined
+          }
+          onStartWorkout={
+            !readOnly && isToday && editing.kind === "workout" && !fitness.sessions.some((s) => s.date === date)
+              ? () => {
+                  setEditingId(null);
+                  if (workout.active) workout.resume();
+                  else {
+                    const ids = editing.refId?.split("+") ?? [];
+                    workout.start(ids.flatMap((id) => fitness.routines.find((r) => r.id === id) ?? []));
+                  }
                 }
               : undefined
           }

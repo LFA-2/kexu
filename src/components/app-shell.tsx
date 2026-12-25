@@ -13,6 +13,7 @@ import { ProgressView } from "@/components/school/progress-view";
 import { TimelineView } from "@/components/school/timeline-view";
 import { TimetableView } from "@/components/school/timetable-view";
 import { FitnessView } from "@/components/fitness/fitness-view";
+import { WorkoutProvider } from "@/components/fitness/workout/provider";
 import { TodayView } from "@/components/today/today-view";
 import { PERSON_COLORS } from "@/lib/life";
 import { applyTheme, readTheme } from "@/lib/themes";
@@ -160,6 +161,8 @@ function MainApp({ me }: { me: string }) {
   return (
     <SchoolProvider ownerId={me} editable>
       <LifeProvider ownerId={me} editable>
+        <FitnessProvider ownerId={me} editable>
+        <WorkoutProvider ownerId={me}>
         <AddDoor enabled={isMine}>
     <div className="relative min-h-full bg-background">
       <div className={`relative mx-auto flex min-h-full max-w-5xl flex-col px-4 pt-6 sm:px-6 sm:pt-8 ${pagePad}`}>
@@ -262,27 +265,21 @@ function MainApp({ me }: { me: string }) {
               </div>
             )}
 
-            {activeCategory === "fitness" ? (
-              <FitnessProvider key={`f-${ownerId}`} ownerId={ownerId} editable={isMine}>
-                <FitnessMain owner={ownerId} />
-              </FitnessProvider>
-            ) : (
-              <OwnedData isMine={isMine} ownerId={ownerId}>
-                {activeCategory === "today" ? (
-                  <FitnessProvider key={`f-${ownerId}`} ownerId={ownerId} editable={isMine}>
-                    <TodayMain me={me} isMine={isMine} color={ownerColor} />
-                  </FitnessProvider>
-                ) : activeCategory === "school" ? (
-                  <SchoolMain
-                    view={view}
-                    selectedCourseId={selectedCourseId}
-                    onSelectCourse={setSelectedCourseId}
-                  />
-                ) : (
-                  <LifeMain color={ownerColor} />
-                )}
-              </OwnedData>
-            )}
+            <OwnedData isMine={isMine} ownerId={ownerId} category={activeCategory}>
+              {activeCategory === "fitness" ? (
+                <FitnessMain />
+              ) : activeCategory === "today" ? (
+                <TodayMain me={me} isMine={isMine} color={ownerColor} />
+              ) : activeCategory === "school" ? (
+                <SchoolMain
+                  view={view}
+                  selectedCourseId={selectedCourseId}
+                  onSelectCourse={setSelectedCourseId}
+                />
+              ) : (
+                <LifeMain color={ownerColor} />
+              )}
+            </OwnedData>
           </>
         )}
       </div>
@@ -314,6 +311,8 @@ function MainApp({ me }: { me: string }) {
       </nav>
     </div>
         </AddDoor>
+        </WorkoutProvider>
+        </FitnessProvider>
       </LifeProvider>
     </SchoolProvider>
   );
@@ -323,17 +322,25 @@ function MainApp({ me }: { me: string }) {
 function OwnedData({
   isMine,
   ownerId,
+  category,
   children,
 }: {
   isMine: boolean;
   ownerId: string;
+  category: Category;
   children: ReactNode;
 }) {
   if (isMine) return children;
+  const fitness = (
+    <FitnessProvider key={`f-${ownerId}`} ownerId={ownerId} editable={false}>
+      {children}
+    </FitnessProvider>
+  );
+  if (category === "fitness") return fitness;
   return (
     <SchoolProvider key={`s-${ownerId}`} ownerId={ownerId} editable={false}>
       <LifeProvider key={`l-${ownerId}`} ownerId={ownerId} editable={false}>
-        {children}
+        {category === "today" ? fitness : children}
       </LifeProvider>
     </SchoolProvider>
   );
@@ -390,18 +397,26 @@ function TodayMain({ me, isMine, color }: { me: string; isMine: boolean; color: 
   );
 }
 
-function FitnessMain({ owner }: { owner: string }) {
-  const { loaded, syncStatus } = useFitness();
+function FitnessMain() {
+  const { loaded, syncStatus, waiting } = useFitness();
   return (
     <>
-      <main className="animate-fade-up mt-8 flex-1" style={{ animationDelay: "100ms" }}>
+      <main className="animate-fade-up mt-5 flex-1" style={{ animationDelay: "100ms" }}>
         {loaded ? (
-          <FitnessView owner={owner} />
+          <FitnessView />
         ) : (
           <p className="py-16 text-center text-sm text-muted-foreground">載入中…</p>
         )}
       </main>
-      <SyncFooter status={syncStatus} />
+      {syncStatus === "offline" ? (
+        <p className="mt-10 border-t border-border/60 pt-4 text-xs text-muted-foreground">
+          {waiting
+            ? `離線，${waiting} 筆變更先存在這台裝置，連線後會自動上傳`
+            : "離線，顯示上次同步的內容"}
+        </p>
+      ) : (
+        <SyncFooter status={syncStatus} />
+      )}
     </>
   );
 }

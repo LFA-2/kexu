@@ -69,13 +69,14 @@ export function useCloudDoc<T>({
   });
 
   const commit = useCallback(
-    (updater: Updater<T>) => {
+    (updater: Updater<T>): Promise<boolean> => {
       pendingRef.current += 1;
       setSyncStatus("saving");
 
       // On conflict, re-apply the updater to the latest server copy so edits
       // made on another device are merged rather than overwritten.
-      queueRef.current = queueRef.current.then(async () => {
+      const saved = queueRef.current.then(async () => {
+        let ok = false;
         try {
           let base = serverRef.current;
           for (let attempt = 0; attempt < 5; attempt++) {
@@ -86,7 +87,8 @@ export function useCloudDoc<T>({
             if (error) throw error;
             const result = data as { ok: boolean } & Stored<T>;
             serverRef.current = { version: result.version, state: result.state };
-            if (result.ok) break;
+            ok = result.ok;
+            if (ok) break;
             base = serverRef.current;
           }
           writeCache(cacheKey, serverRef.current);
@@ -96,11 +98,15 @@ export function useCloudDoc<T>({
             setSyncStatus("synced");
           }
         } catch {
+          ok = false;
           pendingRef.current -= 1;
           setSyncStatus("offline");
           if (pendingRef.current === 0) setState(serverRef.current.state);
         }
+        return ok;
       });
+      queueRef.current = saved.then(() => {});
+      return saved;
     },
     [rpc, cacheKey],
   );
@@ -154,11 +160,12 @@ export function useCloudDoc<T>({
     };
   }, [refresh]);
 
+  /** Resolves to whether the change reached the server; when it did not, the local state is rolled back. */
   const mutate = useCallback(
-    (updater: Updater<T>) => {
-      if (!editable) return;
+    (updater: Updater<T>): Promise<boolean> => {
+      if (!editable) return Promise.resolve(false);
       setState((prev) => updater(prev));
-      commit(updater);
+      return commit(updater);
     },
     [editable, commit],
   );
